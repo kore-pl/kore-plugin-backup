@@ -118,7 +118,7 @@ func requireCgroupSupport(t *testing.T) cgroupSupport {
 
 // realCgroupUnitName 生成唯一的瞬时 scope 名（scope 结束后 systemd 自动卸载）。
 func realCgroupUnitName(kind string) string {
-	return fmt.Sprintf("kore-backup-cgroup-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
+	return fmt.Sprintf("kore-fault-backup-%s-%d-%d", kind, os.Getpid(), time.Now().UnixNano())
 }
 
 // writeCgroupWrapper 把 systemd-run 包成 mysqldump 替身入口：生产执行路径只认一个
@@ -158,7 +158,7 @@ wait "$hog_pid"
 hog_status=$?
 {
   echo "hog_status=$hog_status"
-  cat "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
+  while IFS= read -r evline; do printf '%%s\n' "$evline"; done < "/sys/fs/cgroup$cgroup_path/memory.events" 2>/dev/null
 } >> '%s'
 exit "$hog_status"
 `, unit, evidence, realCgroupHogBytes, evidence, evidence)

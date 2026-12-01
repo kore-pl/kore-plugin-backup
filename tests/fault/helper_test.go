@@ -46,6 +46,12 @@ func (f faultExecutor) Upload(backupop.UploadSpec) (backupop.UploadData, error) 
 	return backupop.UploadData{}, backupop.NewFaultError(f.kind, "upload 执行面故障")
 }
 
+// Plan 实现 backupop.RestorePlanner：识别阶段也要走注入的故障，否则 restore 会在
+// 「读归档」这一步先报 E_NOTFOUND，把故障类别掩盖掉（会让故障矩阵变成假通过）。
+func (f faultExecutor) Plan(string, string) (backupop.RestorePlan, error) {
+	return backupop.RestorePlan{}, backupop.NewFaultError(f.kind, "restore 识别阶段故障")
+}
+
 // StateStore 让 jobs / schedule.* 也进四类故障矩阵。
 func (f faultExecutor) SaveJob(string, backupop.JobRecord) error {
 	return backupop.NewFaultError(f.kind, "jobs 执行面故障")
@@ -88,6 +94,15 @@ func (okExecutor) Download(spec backupop.DownloadSpec) (backupop.DownloadData, e
 
 func (okExecutor) Upload(spec backupop.UploadSpec) (backupop.UploadData, error) {
 	return backupop.UploadData{UploadID: spec.UploadID}, nil
+}
+
+// Plan 让无故障 sanity 用例走到真实 restore 分支（不读磁盘上的假归档）。
+func (okExecutor) Plan(dir, id string) (backupop.RestorePlan, error) {
+	return backupop.RestorePlan{
+		ID: id, Dimensions: []string{"files"}, TopLevel: []string{"src"},
+		Entities: []backupop.ResolvedEntity{}, Databases: []backupop.RestoreDatabase{},
+		Sites: []backupop.RestoreSite{}, Warnings: []string{},
+	}, nil
 }
 
 // faultMethod 是一个方法的合法参数。

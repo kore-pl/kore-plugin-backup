@@ -50,7 +50,13 @@ func dispatch(request *pluginapi.Request, cfg *config, logger *slog.Logger) (*pl
 		response.Result = result
 		return response, false
 	}
-	options := backupop.Options{Dir: cfg.backupDir, AllowRoots: cfg.allowRoots, DB: cfg.mysqlConfig()}
+	options := backupop.Options{
+		Dir:        cfg.backupDir,
+		AllowRoots: cfg.allowRoots,
+		DB:         cfg.mysqlConfig(),
+		PG:         cfg.postgresConfig(),
+		StateDir:   cfg.stateDir,
+	}
 	result, perr := backupop.Call(request.Method, request.Params, options, nil)
 	if perr != nil {
 		response.Error = perr

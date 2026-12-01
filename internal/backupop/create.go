@@ -27,11 +27,15 @@ type createParams struct {
 	Exclude     []string        `json:"exclude,omitempty"`
 	Compression string          `json:"compression,omitempty"`
 	DB          *createDBParams `json:"db,omitempty"`
+	// Targets 是按「站点 / 数据库实体」勾选的备份对象（实体维度，P0-2）。
+	Targets []EntityRef `json:"targets,omitempty"`
 }
 
 // createDBParams 是 db 维度的显式入参：只声明库名，连接信息来自插件配置。
 type createDBParams struct {
 	Database string `json:"database"`
+	// Engine 是引擎：mysql（缺省）/ postgres。
+	Engine string `json:"engine,omitempty"`
 }
 
 // NormalizeDimensions 校验并归一 dimensions：缺省 site、只接受 site/db、去重并按固定顺序返回。
@@ -105,12 +109,27 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 	if perr != nil {
 		return nil, perr
 	}
-	paths := make([]string, 0, len(p.Paths))
-	if hasDimension(dimensions, DimensionSite) {
-		if len(p.Paths) == 0 {
-			return nil, invalid("site 维度的 paths 不能为空")
+	entityPlan, perr := resolveEntityTargets(p.Targets, opts)
+	if perr != nil {
+		return nil, perr
+	}
+	if len(entityPlan.Paths) > 0 {
+		// 实体勾选隐含 site 维度：勾了站点就必须真的备站点。
+		if !hasDimension(dimensions, DimensionSite) {
+			dimensions = append([]string{DimensionSite}, dimensions...)
+			dimensions, _ = NormalizeDimensions(dimensions)
 		}
-		for _, rawPath := range p.Paths {
+	}
+	if len(entityPlan.Databases) > 0 && !hasDimension(dimensions, DimensionDB) {
+		return nil, invalid("targets 里勾选了数据库实体，但 dimensions 没有 db；怎么办：加上 db 维度并给 db.engine")
+	}
+	paths := make([]string, 0, len(p.Paths)+len(entityPlan.Paths))
+	if hasDimension(dimensions, DimensionSite) {
+		merged := append(append([]string{}, p.Paths...), entityPlan.Paths...)
+		if len(merged) == 0 {
+			return nil, invalid("site 维度的 paths 不能为空（也可以在 targets 里勾选站点实体）")
+		}
+		for _, rawPath := range merged {
 			abs, perr := ResolveBackupPath(rawPath, opts.AllowRoots)
 			if perr != nil {
 				return nil, perr
@@ -127,19 +146,48 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 	if perr != nil {
 		return nil, perr
 	}
-	var db *DBSpec
+	var dbs []DBSpec
+	// 实体勾选的数据库与 db.database 是同一维度的两种表达：都在这里合成 DBSpec 列表。
+	// 实体优先决定引擎（PG 实体必须用 PG 客户端导出），显式 db.engine 只作用于 db.database。
+	for _, entity := range entityPlan.Databases {
+		engine := EngineMySQL
+		for _, resolved := range entityPlan.Resolved {
+			if resolved.Kind == EntityKindDatabase && resolved.ID == entity {
+				if resolved.Engine != "" {
+					engine = resolved.Engine
+				}
+				break
+			}
+		}
+		dbs = append(dbs, DBSpec{Database: entity, Engine: engine})
+	}
 	if hasDimension(dimensions, DimensionDB) {
-		if p.DB == nil {
-			return nil, invalid("db 维度需要 db.database")
+		if p.DB == nil && len(dbs) == 0 {
+			return nil, invalid("db 维度需要 db.database，或在 targets 里勾选一个数据库实体")
 		}
-		database, perr := validateDatabaseName(p.DB.Database)
-		if perr != nil {
-			return nil, perr
+		if p.DB != nil {
+			database, perr := validateDatabaseName(p.DB.Database)
+			if perr != nil {
+				return nil, perr
+			}
+			engine, perr := NormalizeEngine(p.DB.Engine)
+			if perr != nil {
+				return nil, perr
+			}
+			if perr := ValidateEngineConfig(opts.engineConfig(engine)); perr != nil {
+				return nil, perr
+			}
+			// 实体已经覆盖同一个库时不再重复导出（同一份数据打包两次只是浪费）。
+			covered := false
+			for _, existing := range dbs {
+				if existing.Database == database {
+					covered = true
+				}
+			}
+			if !covered {
+				dbs = append(dbs, DBSpec{Database: database, Engine: engine})
+			}
 		}
-		if perr := ValidateMySQLConfig(opts.DB); perr != nil {
-			return nil, perr
-		}
-		db = &DBSpec{Database: database}
 	} else if p.DB != nil {
 		return nil, invalid("dimensions 不含 db 时不能传 db")
 	}
@@ -157,8 +205,10 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 		MaxBytes:    opts.MaxBytes,
 		MaxEntries:  opts.MaxEntries,
 		Dimensions:  dimensions,
-		DB:          db,
+		DBs:         dbs,
 		DBConfig:    opts.DB,
+		PGConfig:    opts.PG,
+		Entities:    entityPlan.Resolved,
 		Progress:    tracker.progress,
 	})
 	if err != nil {

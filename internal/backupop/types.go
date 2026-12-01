@@ -5,6 +5,7 @@ package backupop
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -84,11 +85,43 @@ type Options struct {
 	Dir string
 	// AllowRoots 是允许备份/恢复的根目录白名单。
 	AllowRoots []string
-	// DB 是 db 维度（mysqldump）的连接配置；凭据只经环境变量传给子进程。
+	// DB 是 db 维度（mysqldump/pg_dump）的连接配置；凭据只经环境变量传给子进程。
 	DB MySQLConfig
+	// PG 是 PostgreSQL 维度的连接配置（db-postgres 目标）。
+	PG EngineConfig
+	// StateDir 是插件状态目录（KORE_STATE_DIR）：实体维度据此定位 site / db 插件的
+	// 清单与配置（只读）。为空时实体探测如实报告「无法定位」。
+	StateDir string
 	// MaxBytes / MaxEntries 覆盖默认上限（0 表示用默认值，测试用）。
 	MaxBytes   int64
 	MaxEntries int
+}
+
+// engineConfig 返回给定引擎的连接配置：mysql 用 DB，postgres 用 PG。
+func (o Options) engineConfig(engine string) EngineConfig {
+	if engine == EnginePostgres {
+		cfg := o.PG
+		cfg.Engine = EnginePostgres
+		if strings.TrimSpace(cfg.DumpBin) == "" {
+			cfg.DumpBin = "pg_dump"
+		}
+		if strings.TrimSpace(cfg.ClientBin) == "" {
+			cfg.ClientBin = "psql"
+		}
+		if cfg.Port == 0 {
+			cfg.Port = 5432
+		}
+		return cfg
+	}
+	return EngineConfig{
+		Engine:    EngineMySQL,
+		Host:      o.DB.Host,
+		Port:      o.DB.Port,
+		User:      o.DB.User,
+		Password:  o.DB.Password,
+		DumpBin:   o.DB.DumpBin,
+		ClientBin: engineClientBin(o.DB.DumpBin),
+	}
 }
 
 // MySQLConfig 是 db 维度的连接与客户端配置。
@@ -105,6 +138,8 @@ type MySQLConfig struct {
 type DBSpec struct {
 	// Database 是库名（标识符白名单：字母数字下划线美元连字符，≤64）。
 	Database string
+	// Engine 是引擎：mysql / postgres（空串按 mysql）。
+	Engine string
 }
 
 // CreateSpec 是执行面收到的打包任务：路径与 exclude 均已在 Call 内校验。
@@ -118,10 +153,14 @@ type CreateSpec struct {
 	MaxEntries  int
 	// Dimensions 是显式声明的备份维度（site / db 的组合）。
 	Dimensions []string
-	// DB 非 nil 时先导出该库再把 .sql 打进归档（归档内路径 db/<database>.sql）。
-	DB *DBSpec
-	// DBConfig 是 mysqldump 的连接配置；Password 只经 MYSQL_PWD 传给子进程。
+	// DBs 是要导出的库（非空时逐个导出再打进归档，归档内路径见 archiveRelFor）。
+	DBs []DBSpec
+	// DBConfig 是 MySQL 连接配置；Password 只经 MYSQL_PWD 传给子进程。
 	DBConfig MySQLConfig
+	// PGConfig 是 PostgreSQL 连接配置；Password 只经 PGPASSWORD 传给子进程。
+	PGConfig EngineConfig
+	// Entities 是本次实际备份的实体清单（写进 meta，供恢复侧展示影响面）。
+	Entities []ResolvedEntity
 	// Progress 是真实进度回调（已写条目数与未压缩字节数），可为 nil；
 	// 只在确有进展时被调用，不伪造百分比。
 	Progress func(entries int, bytes int64)
@@ -151,11 +190,86 @@ type CreateData struct {
 }
 
 // RestoreSpec 是执行面收到的恢复任务：TargetDir 已解析为白名单内的绝对路径。
+//
+// 三个维度可以组合：文件（TargetDir + Paths）、数据库（Databases）、站点（Sites）。
 type RestoreSpec struct {
 	Dir       string
 	ID        string
 	TargetDir string
 	Paths     []string
+	// Databases 是要还库的目标库（空串表示沿用备份里的库名）。
+	Databases []RestoreDatabase
+	// Sites 是要按站点实体恢复的站点（走 site 受控通道）。
+	Sites []RestoreSite
+	// Snapshot 为 true 时，还库前先把当前库导出成一份快照备份。
+	Snapshot bool
+	// Plan 是预检结果（Call 层已算好，执行面不再重复探测）。
+	Plan *RestorePlan
+	// AllowRoots 是执行期用的路径白名单（Call 层填充，站点恢复时复核根目录）。
+	AllowRoots []string
+	// DBConfig / PGConfig 是还库用的连接配置（Call 层从 Options 复制）。
+	DBConfig MySQLConfig
+	PGConfig EngineConfig
+	// Progress 是真实进度回调（阶段名 + 已完成步数），可为 nil。
+	Progress func(stage string, done int)
+}
+
+// engineConfig 返回给定引擎的连接配置（与 Options.engineConfig 同口径）。
+func (s RestoreSpec) engineConfig(engine string) EngineConfig {
+	if engine == EnginePostgres {
+		cfg := s.PGConfig
+		cfg.Engine = EnginePostgres
+		if strings.TrimSpace(cfg.DumpBin) == "" {
+			cfg.DumpBin = "pg_dump"
+		}
+		if strings.TrimSpace(cfg.ClientBin) == "" {
+			cfg.ClientBin = "psql"
+		}
+		if cfg.Port == 0 {
+			cfg.Port = 5432
+		}
+		return cfg
+	}
+	return EngineConfig{
+		Engine:    EngineMySQL,
+		Host:      s.DBConfig.Host,
+		Port:      s.DBConfig.Port,
+		User:      s.DBConfig.User,
+		Password:  s.DBConfig.Password,
+		DumpBin:   s.DBConfig.DumpBin,
+		ClientBin: engineClientBin(s.DBConfig.DumpBin),
+	}
+}
+
+// RestoreDatabase 是一个要还原的库。
+//
+// 全部字段带显式 json tag：这份结构同时是 plan_only 的响应体（前端按 source/engine
+// 渲染「将覆盖什么」），漏 tag 会让前端拿到 Source/Engine 这类大写键而读不出值。
+type RestoreDatabase struct {
+	// Source 是备份内的库名。
+	Source string `json:"source"`
+	// Target 是恢复到的库名（空表示与 Source 相同）。
+	Target string `json:"target"`
+	// Engine 是引擎（mysql / postgres）。
+	Engine string `json:"engine"`
+	// ArchivePath 是备份内该库导出的归档相对路径。
+	ArchivePath string `json:"archive_path"`
+	// Exists 表示目标库当前是否已存在（预检结果）。
+	Exists bool `json:"exists"`
+	// Tables 是备份侧记录的表数。
+	Tables int `json:"tables"`
+	// KeyTables 是备份侧记录的关键表行数（恢复后逐项比对）。
+	KeyTables []TableRows `json:"key_tables"`
+}
+
+// RestoreSite 是一个要按站点实体恢复的站点（plan_only 的响应体之一）。
+type RestoreSite struct {
+	// Domain 是站点域名。
+	Domain string `json:"domain"`
+	// Root 是站点根目录。
+	Root string `json:"root"`
+	// ArchivePath 是备份内站点目录的归档前缀。
+	ArchivePath string `json:"archive_path"`
 }
 
 // RestoreData 是恢复结果；Failed 记录未被任何条目命中的过滤路径。
@@ -165,6 +279,98 @@ type RestoreData struct {
 	TargetDir       string   `json:"target_dir"`
 	Failed          []string `json:"failed"`
 	DurationMS      int64    `json:"duration_ms"`
+	// Databases 是逐库还原结果与回读校验。
+	Databases []DatabaseRestoreResult `json:"databases"`
+	// Sites 是逐站点恢复结果与状态回读。
+	Sites []SiteRestoreResult `json:"sites"`
+	// Snapshot 是恢复前快照（还库前自动做，可用于回滚）。
+	Snapshot *SnapshotResult `json:"snapshot,omitempty"`
+	// RolledBack 表示失败后已用快照回滚目标库。
+	RolledBack bool `json:"rolled_back"`
+	// RollbackReason 说明为何回滚/未能回滚。
+	RollbackReason string `json:"rollback_reason,omitempty"`
+	// Steps 是真实执行步骤（预检 → 快照 → 导入 → 回读），供前端展示。
+	Steps []RestoreStep `json:"steps"`
+	// Hint 是失败时的下一步（可读、可执行）。
+	Hint string `json:"hint,omitempty"`
+}
+
+// DatabaseRestoreResult 是单库还原结果。
+type DatabaseRestoreResult struct {
+	// Database 是目标库名。
+	Database string `json:"database"`
+	// Source 是备份内库名。
+	Source string `json:"source"`
+	// Engine 是引擎。
+	Engine string `json:"engine"`
+	// OK 表示导入与回读都通过。
+	OK bool `json:"ok"`
+	// Imported 表示导入阶段已成功（回读失败时仍为 true）。
+	Imported bool `json:"imported"`
+	// TablesBefore / TablesAfter 是目标库恢复前后表数。
+	TablesBefore int `json:"tables_before"`
+	TablesAfter  int `json:"tables_after"`
+	// ExpectedTables 是备份元数据记录的表数（0 表示备份没记录）。
+	ExpectedTables int `json:"expected_tables"`
+	// KeyTables 是逐表行数比对结果。
+	KeyTables []TableRowsCheck `json:"key_tables"`
+	// RowsVerified 表示行数比对是否通过（备份无元数据时为 false 且 Detail 说明）。
+	RowsVerified bool `json:"rows_verified"`
+	// Detail 是人话结论（回读一致 / 差在哪）。
+	Detail string `json:"detail"`
+	// Error 是失败原因（可读，不含密码）。
+	Error string `json:"error,omitempty"`
+}
+
+// TableRowsCheck 是一张表恢复前后的行数比对。
+type TableRowsCheck struct {
+	Table    string `json:"table"`
+	Expected int64  `json:"expected"`
+	Actual   int64  `json:"actual"`
+	OK       bool   `json:"ok"`
+}
+
+// SiteRestoreResult 是单站点恢复结果。
+type SiteRestoreResult struct {
+	Domain string `json:"domain"`
+	Root   string `json:"root"`
+	// FilesRestored 是解出的文件/目录条目数。
+	FilesRestored int `json:"files_restored"`
+	// ConfigSynced 表示站点配置已按受控通道重建/校验。
+	ConfigSynced bool `json:"config_synced"`
+	// Enabled 是回读到的站点启用状态。
+	Enabled bool `json:"enabled"`
+	// HTTPStatus 是回读到的 HTTP 状态码（0 表示未探测）。
+	HTTPStatus int `json:"http_status"`
+	// OK 表示文件、配置与可用性回读都通过。
+	OK bool `json:"ok"`
+	// Detail 是人话结论。
+	Detail string `json:"detail"`
+	// Error 是失败原因。
+	Error string `json:"error,omitempty"`
+}
+
+// SnapshotResult 是恢复前快照（可用于回滚）。
+type SnapshotResult struct {
+	// ID 是快照备份 id（可直接再用 backup.restore 回滚）。
+	ID string `json:"id"`
+	// Databases 是快照覆盖的库。
+	Databases []string `json:"databases"`
+	// SizeBytes 是快照包大小。
+	SizeBytes int64 `json:"size_bytes"`
+	// CreatedAt 是快照创建时间。
+	CreatedAt string `json:"created_at"`
+	// Error 是快照失败原因（快照失败时不进入导入阶段）。
+	Error string `json:"error,omitempty"`
+}
+
+// RestoreStep 是一条真实执行步骤。
+type RestoreStep struct {
+	Name       string `json:"name"`
+	Label      string `json:"label"`
+	OK         bool   `json:"ok"`
+	DurationMS int64  `json:"duration_ms"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // BackupInfo 是 backup.list 的一条备份索引信息。
@@ -180,6 +386,12 @@ type BackupInfo struct {
 	// Managed 表示该包带本插件签发的 .meta.json + 匹配的 .sha256 sidecar；
 	// 保留策略只删除 Managed=true 的包，手工放入的外来包一律不动。
 	Managed bool `json:"managed"`
+	// Dimensions 是备份声明的维度（site / db），前端据此显示「备了什么」。
+	Dimensions []string `json:"dimensions"`
+	// Entities 是备份覆盖的实体（站点 / 数据库）：列表行直接显示实体类型与标识。
+	Entities []ResolvedEntity `json:"entities"`
+	// Databases 是逐库元数据（库名 / 引擎 / 表数），列表行显示「含 N 个数据库」。
+	Databases []DatabaseMeta `json:"databases"`
 }
 
 // RetentionItem 是保留策略将要删除（或已删除）的一份备份。
@@ -270,6 +482,14 @@ type VerifyCheck struct {
 	Detail string `json:"detail"`
 }
 
+// RestorePlanner 是可选的「识别备份能恢复什么」能力。
+//
+// 真实执行面从归档 + meta 读；故障注入执行面实现它，才能在还库前就把注入的故障
+// 按原有错误码暴露出来（不跳过识别阶段，也不把识别绕开）。
+type RestorePlanner interface {
+	Plan(dir, id string) (RestorePlan, error)
+}
+
 // Executor 是备份操作的执行面；nil 时使用真实文件系统实现（realFS）。
 type Executor interface {
 	Create(spec CreateSpec) (CreateData, error)
@@ -282,14 +502,63 @@ type Executor interface {
 }
 
 // metaFile 是 <archive>.meta.json 的落盘结构。
+//
+// 0.7.0 起新增 dimensions / entities / databases：备份「备了哪些实体、哪些库、
+// 每库多少张表多少行」必须落盘，恢复侧才能回读比对（没有元数据就只能报告
+// 「未记录」，不能假装校验通过）。
 type metaFile struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	CreatedAt   string `json:"created_at"`
-	Entries     int    `json:"entries"`
-	SizeBytes   int64  `json:"size_bytes"`
-	SHA256      string `json:"sha256"`
-	Compression string `json:"compression"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	CreatedAt   string   `json:"created_at"`
+	Entries     int      `json:"entries"`
+	SizeBytes   int64    `json:"size_bytes"`
+	SHA256      string   `json:"sha256"`
+	Compression string   `json:"compression"`
+	Dimensions  []string `json:"dimensions,omitempty"`
+	// Entities 是备份覆盖的实体（站点 / 数据库）。
+	Entities []ResolvedEntity `json:"entities,omitempty"`
+	// Databases 是逐库元数据：库名、引擎、归档内路径、表数与关键表行数。
+	Databases []DatabaseMeta `json:"databases,omitempty"`
+}
+
+// DatabaseMeta 是一个库在备份里的元数据（恢复侧回读比对的依据）。
+type DatabaseMeta struct {
+	Database string `json:"database"`
+	Engine   string `json:"engine"`
+	// ArchivePath 是该库导出在归档内的相对路径。
+	ArchivePath string `json:"archive_path"`
+	// SizeBytes 是导出文件字节数。
+	SizeBytes int64 `json:"size_bytes"`
+	// Tables 是导出时库内表数（0 表示未能统计）。
+	Tables int `json:"tables"`
+	// KeyTables 是导出时若干关键表的精确行数。
+	KeyTables []TableRows `json:"key_tables"`
+	// StatsError 是统计失败原因（统计失败不阻断备份，但必须如实记录）。
+	StatsError string `json:"stats_error,omitempty"`
+}
+
+// orderedDatabaseMeta 按入参顺序输出元数据（缺统计的项仍要出现，只是表数为 0）。
+//
+// 顺序稳定是契约的一部分：前端与恢复侧都按这个顺序展示「备份了哪些库」。
+func orderedDatabaseMeta(specs []DBSpec, byName map[string]DatabaseMeta) []DatabaseMeta {
+	out := make([]DatabaseMeta, 0, len(specs))
+	for _, spec := range specs {
+		engine, _ := NormalizeEngine(spec.Engine)
+		item, ok := byName[spec.Database]
+		if !ok {
+			item = DatabaseMeta{
+				Database:    spec.Database,
+				Engine:      engine,
+				ArchivePath: archiveRelFor(engine, spec.Database),
+				KeyTables:   []TableRows{},
+			}
+		}
+		if item.KeyTables == nil {
+			item.KeyTables = []TableRows{}
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 // parsedTime 返回可比较的创建时间；解析失败时返回零值（排序时排最后）。

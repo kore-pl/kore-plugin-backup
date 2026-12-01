@@ -35,13 +35,21 @@ type manifest struct {
 // db_* 是 db 维度的连接配置：db_password 属敏感字段（0600 落盘、config.get 掩码），
 // 只经 MYSQL_PWD 传给 mysqldump，不进 argv / 日志 / 方法结果。
 type backupValues struct {
-	Dir        string   `json:"dir"`
-	AllowRoots []string `json:"allow_roots"`
-	DBHost     string   `json:"db_host"`
-	DBPort     int      `json:"db_port"`
-	DBUser     string   `json:"db_user"`
-	DBPassword string   `json:"db_password"`
-	DBDumpBin  string   `json:"db_dump_bin"`
+	Dir         string   `json:"dir"`
+	AllowRoots  []string `json:"allow_roots"`
+	DBHost      string   `json:"db_host"`
+	DBPort      int      `json:"db_port"`
+	DBUser      string   `json:"db_user"`
+	DBPassword  string   `json:"db_password"`
+	DBDumpBin   string   `json:"db_dump_bin"`
+	DBClientBin string   `json:"db_client_bin"`
+	// PG* 是 PostgreSQL 维度的连接与客户端配置（db 维度 engine=postgres 时使用）。
+	PGHost      string `json:"pg_host"`
+	PGPort      int    `json:"pg_port"`
+	PGUser      string `json:"pg_user"`
+	PGPassword  string `json:"pg_password"`
+	PGDumpBin   string `json:"pg_dump_bin"`
+	PGClientBin string `json:"pg_client_bin"`
 }
 
 // db 维度连接配置的代码默认值（环境变量可覆盖，config.json 优先）。
@@ -50,6 +58,13 @@ const (
 	defaultDBPort    = 3306
 	defaultDBUser    = "root"
 	defaultDBDumpBin = "mysqldump"
+	defaultDBClient  = "mysql"
+	// PostgreSQL 维度的默认值。
+	defaultPGHost    = "127.0.0.1"
+	defaultPGPort    = 5432
+	defaultPGUser    = "postgres"
+	defaultPGDumpBin = "pg_dump"
+	defaultPGClient  = "psql"
 )
 
 // mysqlConfig 把运行期配置转成 backupop 的 db 连接形状。
@@ -60,6 +75,19 @@ func (c config) mysqlConfig() backupop.MySQLConfig {
 		User:     c.values.DBUser,
 		Password: c.values.DBPassword,
 		DumpBin:  c.values.DBDumpBin,
+	}
+}
+
+// postgresConfig 把运行期配置转成 backupop 的 PG 连接形状。
+func (c config) postgresConfig() backupop.EngineConfig {
+	return backupop.EngineConfig{
+		Engine:    backupop.EnginePostgres,
+		Host:      c.values.PGHost,
+		Port:      c.values.PGPort,
+		User:      c.values.PGUser,
+		Password:  c.values.PGPassword,
+		DumpBin:   c.values.PGDumpBin,
+		ClientBin: c.values.PGClientBin,
 	}
 }
 
@@ -145,10 +173,16 @@ func resolveBackupValues(store *plugincfg.Store) (backupValues, string, error) {
 	dir := resolveBackupDir()
 	roots := append([]string(nil), configDefaultAllowRoots...)
 	dbValues := backupValues{
-		DBHost:    envOrDefault("KORE_BACKUP_DB_HOST", defaultDBHost),
-		DBPort:    defaultDBPort,
-		DBUser:    envOrDefault("KORE_BACKUP_DB_USER", defaultDBUser),
-		DBDumpBin: envOrDefault("KORE_BACKUP_MYSQLDUMP_BIN", defaultDBDumpBin),
+		DBHost:      envOrDefault("KORE_BACKUP_DB_HOST", defaultDBHost),
+		DBPort:      defaultDBPort,
+		DBUser:      envOrDefault("KORE_BACKUP_DB_USER", defaultDBUser),
+		DBDumpBin:   envOrDefault("KORE_BACKUP_MYSQLDUMP_BIN", defaultDBDumpBin),
+		DBClientBin: envOrDefault("KORE_BACKUP_MYSQL_BIN", defaultDBClient),
+		PGHost:      envOrDefault("KORE_BACKUP_PG_HOST", defaultPGHost),
+		PGPort:      defaultPGPort,
+		PGUser:      envOrDefault("KORE_BACKUP_PG_USER", defaultPGUser),
+		PGDumpBin:   envOrDefault("KORE_BACKUP_PGDUMP_BIN", defaultPGDumpBin),
+		PGClientBin: envOrDefault("KORE_BACKUP_PSQL_BIN", defaultPGClient),
 	}
 	if rawPort := strings.TrimSpace(os.Getenv("KORE_BACKUP_DB_PORT")); rawPort != "" {
 		port, convErr := strconv.Atoi(rawPort)
@@ -159,6 +193,16 @@ func resolveBackupValues(store *plugincfg.Store) (backupValues, string, error) {
 	}
 	if password := os.Getenv("KORE_BACKUP_DB_PASSWORD"); password != "" {
 		dbValues.DBPassword = password
+	}
+	if rawPort := strings.TrimSpace(os.Getenv("KORE_BACKUP_PG_PORT")); rawPort != "" {
+		port, convErr := strconv.Atoi(rawPort)
+		if convErr != nil {
+			return backupValues{}, "", fmt.Errorf("KORE_BACKUP_PG_PORT 不是整数: %s", rawPort)
+		}
+		dbValues.PGPort = port
+	}
+	if password := os.Getenv("KORE_BACKUP_PG_PASSWORD"); password != "" {
+		dbValues.PGPassword = password
 	}
 	source := plugincfg.SourceDefault
 	if strings.TrimSpace(os.Getenv("KORE_BACKUP_DIR")) != "" {
@@ -187,7 +231,9 @@ func resolveBackupValues(store *plugincfg.Store) (backupValues, string, error) {
 func anyDBEnvSet() bool {
 	for _, key := range []string{
 		"KORE_BACKUP_DB_HOST", "KORE_BACKUP_DB_PORT", "KORE_BACKUP_DB_USER",
-		"KORE_BACKUP_DB_PASSWORD", "KORE_BACKUP_MYSQLDUMP_BIN",
+		"KORE_BACKUP_DB_PASSWORD", "KORE_BACKUP_MYSQLDUMP_BIN", "KORE_BACKUP_MYSQL_BIN",
+		"KORE_BACKUP_PG_HOST", "KORE_BACKUP_PG_PORT", "KORE_BACKUP_PG_USER",
+		"KORE_BACKUP_PG_PASSWORD", "KORE_BACKUP_PGDUMP_BIN", "KORE_BACKUP_PSQL_BIN",
 	} {
 		if strings.TrimSpace(os.Getenv(key)) != "" {
 			return true
@@ -204,7 +250,7 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-// withDBDefaults 给空的 db 字段补默认值：兼容 0.3.0 及更早的配置文件（无 db_* 字段）。
+// withDBDefaults 给空的 db / pg 字段补默认值：兼容 0.3.0 及更早的配置文件（无 db_* 字段）。
 func withDBDefaults(values backupValues) backupValues {
 	if strings.TrimSpace(values.DBHost) == "" {
 		values.DBHost = defaultDBHost
@@ -217,6 +263,24 @@ func withDBDefaults(values backupValues) backupValues {
 	}
 	if strings.TrimSpace(values.DBDumpBin) == "" {
 		values.DBDumpBin = envOrDefault("KORE_BACKUP_MYSQLDUMP_BIN", defaultDBDumpBin)
+	}
+	if strings.TrimSpace(values.DBClientBin) == "" {
+		values.DBClientBin = envOrDefault("KORE_BACKUP_MYSQL_BIN", defaultDBClient)
+	}
+	if strings.TrimSpace(values.PGHost) == "" {
+		values.PGHost = defaultPGHost
+	}
+	if values.PGPort == 0 {
+		values.PGPort = defaultPGPort
+	}
+	if strings.TrimSpace(values.PGUser) == "" {
+		values.PGUser = defaultPGUser
+	}
+	if strings.TrimSpace(values.PGDumpBin) == "" {
+		values.PGDumpBin = envOrDefault("KORE_BACKUP_PGDUMP_BIN", defaultPGDumpBin)
+	}
+	if strings.TrimSpace(values.PGClientBin) == "" {
+		values.PGClientBin = envOrDefault("KORE_BACKUP_PSQL_BIN", defaultPGClient)
 	}
 	return values
 }
@@ -238,10 +302,35 @@ func validateBackupValues(values backupValues) (backupValues, error) {
 	}); err != nil {
 		return backupValues{}, fmt.Errorf("%s", err.Message)
 	}
+	// PostgreSQL 维度：导出与查询客户端都必须可定位（路径非空即可，不 stat，
+	// 避免把「还没装 psql」变成配置保存失败；连不上时由方法调用给可读错误）。
+	for key, value := range map[string]string{
+		"pg_dump_bin": values.PGDumpBin, "pg_client_bin": values.PGClientBin,
+	} {
+		if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\x00\r\n") {
+			return backupValues{}, fmt.Errorf("%s 不能为空或含控制字符", key)
+		}
+	}
+	if strings.ContainsRune(values.PGPassword, 0) || len(values.PGPassword) > 1024 {
+		return backupValues{}, fmt.Errorf("pg_password 非法")
+	}
+	if values.PGPort < 1 || values.PGPort > 65535 {
+		return backupValues{}, fmt.Errorf("pg_port 必须在 1–65535 之间")
+	}
+	for key, value := range map[string]string{
+		"pg_host": values.PGHost, "pg_user": values.PGUser,
+	} {
+		if strings.TrimSpace(value) == "" || len(value) > 255 ||
+			strings.ContainsAny(value, " \t\r\n\x00") || strings.HasPrefix(value, "-") {
+			return backupValues{}, fmt.Errorf("%s 非法：不能为空、含空白/控制字符或以 - 开头", key)
+		}
+	}
 	return backupValues{
 		Dir: dir, AllowRoots: roots,
 		DBHost: values.DBHost, DBPort: values.DBPort, DBUser: values.DBUser,
-		DBPassword: values.DBPassword, DBDumpBin: values.DBDumpBin,
+		DBPassword: values.DBPassword, DBDumpBin: values.DBDumpBin, DBClientBin: values.DBClientBin,
+		PGHost: values.PGHost, PGPort: values.PGPort, PGUser: values.PGUser,
+		PGPassword: values.PGPassword, PGDumpBin: values.PGDumpBin, PGClientBin: values.PGClientBin,
 	}, nil
 }
 
@@ -404,6 +493,71 @@ func backupSchema(defaultDir string) plugincfg.Schema {
 				Required:    true,
 				Help:        "mysqldump 可执行文件路径或命令名；也可用环境变量 KORE_BACKUP_MYSQLDUMP_BIN 覆盖",
 				Placeholder: defaultDBDumpBin,
+			},
+			{
+				Key:         "db_client_bin",
+				Label:       "mysql 客户端路径",
+				Type:        plugincfg.TypeString,
+				Default:     json.RawMessage(`"` + defaultDBClient + `"`),
+				Required:    true,
+				Help:        "恢复还库与列库用的 mysql 客户端路径；也可用环境变量 KORE_BACKUP_MYSQL_BIN 覆盖",
+				Placeholder: defaultDBClient,
+			},
+			{
+				Key:         "pg_host",
+				Label:       "PostgreSQL 主机",
+				Type:        plugincfg.TypeString,
+				Default:     json.RawMessage(`"` + defaultPGHost + `"`),
+				Required:    true,
+				Help:        "db 维度 engine=postgres 时使用的主机；只在备份或恢复 PostgreSQL 库时生效",
+				Placeholder: defaultPGHost,
+			},
+			{
+				Key:         "pg_port",
+				Label:       "PostgreSQL 端口",
+				Type:        plugincfg.TypeInt,
+				Default:     json.RawMessage(`5432`),
+				Required:    true,
+				Min:         intPtr(1),
+				Max:         intPtr(65535),
+				Help:        "PostgreSQL 端口，默认 5432",
+				Placeholder: "5432",
+			},
+			{
+				Key:         "pg_user",
+				Label:       "PostgreSQL 用户",
+				Type:        plugincfg.TypeString,
+				Default:     json.RawMessage(`"` + defaultPGUser + `"`),
+				Required:    true,
+				Help:        "只读权限即可导出（需 CONNECT 与表 SELECT）；恢复还库需要建表与写数据权限",
+				Placeholder: defaultPGUser,
+			},
+			{
+				Key:       "pg_password",
+				Label:     "PostgreSQL 密码",
+				Type:      plugincfg.TypeString,
+				Default:   json.RawMessage(`""`),
+				Required:  false,
+				Help:      "只写不回显；留空表示无密码。密码只经 PGPASSWORD 传给客户端，不进命令行参数",
+				Sensitive: true,
+			},
+			{
+				Key:         "pg_dump_bin",
+				Label:       "pg_dump 路径",
+				Type:        plugincfg.TypeString,
+				Default:     json.RawMessage(`"` + defaultPGDumpBin + `"`),
+				Required:    true,
+				Help:        "pg_dump 可执行文件路径或命令名；也可用环境变量 KORE_BACKUP_PGDUMP_BIN 覆盖",
+				Placeholder: defaultPGDumpBin,
+			},
+			{
+				Key:         "pg_client_bin",
+				Label:       "psql 路径",
+				Type:        plugincfg.TypeString,
+				Default:     json.RawMessage(`"` + defaultPGClient + `"`),
+				Required:    true,
+				Help:        "恢复还库与列库用的 psql 路径；也可用环境变量 KORE_BACKUP_PSQL_BIN 覆盖",
+				Placeholder: defaultPGClient,
 			},
 		},
 	}

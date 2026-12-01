@@ -1,7 +1,7 @@
 {
   "id": "backup",
   "name": "备份插件",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -13,6 +13,7 @@
     "backup.create": "system:admin",
     "backup.presets": "system:read",
     "backup.sources.detect": "system:read",
+    "backup.targets": "system:read",
     "backup.list": "system:read",
     "backup.restore": "system:admin",
     "backup.delete": "system:admin",
@@ -40,11 +41,12 @@
     "ops",
     "data"
   ],
-  "size_bytes": 1741525,
+  "size_bytes": 3080050,
   "methods": [
     "backup.create",
     "backup.presets",
     "backup.sources.detect",
+    "backup.targets",
     "backup.list",
     "backup.restore",
     "backup.delete",

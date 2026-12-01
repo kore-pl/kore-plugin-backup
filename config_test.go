@@ -23,6 +23,9 @@ func newRuntimeConfig(t *testing.T) *config {
 		values: backupValues{
 			Dir: dir, AllowRoots: []string{base},
 			DBHost: defaultDBHost, DBPort: defaultDBPort, DBUser: defaultDBUser, DBDumpBin: defaultDBDumpBin,
+			DBClientBin: defaultDBClient,
+			PGHost:      defaultPGHost, PGPort: defaultPGPort, PGUser: defaultPGUser,
+			PGDumpBin: defaultPGDumpBin, PGClientBin: defaultPGClient,
 		},
 		source:     plugincfg.SourceDefault,
 		backupDir:  dir,
@@ -42,7 +45,7 @@ func TestConfigGetDefault(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &got); err != nil {
 		t.Fatalf("解析结果: %v", err)
 	}
-	if got.Source != plugincfg.SourceDefault || got.Schema.Title != "备份设置" || len(got.Schema.Fields) != 7 {
+	if got.Source != plugincfg.SourceDefault || got.Schema.Title != "备份设置" || len(got.Schema.Fields) != 14 {
 		t.Fatalf("结果不符: %+v", got)
 	}
 	var values backupValues
@@ -57,6 +60,13 @@ func TestConfigGetDefault(t *testing.T) {
 	}
 	if values.DBPassword != plugincfg.SensitivePlaceholder {
 		t.Fatalf("db_password 应被掩码为占位值，实际 %q", values.DBPassword)
+	}
+	if values.PGPort != defaultPGPort || values.PGUser != defaultPGUser ||
+		values.PGDumpBin != defaultPGDumpBin || values.PGClientBin != defaultPGClient {
+		t.Fatalf("pg 默认值未回填: %+v", values)
+	}
+	if values.PGPassword != plugincfg.SensitivePlaceholder {
+		t.Fatalf("pg_password 应被掩码为占位值，实际 %q", values.PGPassword)
 	}
 }
 

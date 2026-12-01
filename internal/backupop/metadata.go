@@ -66,11 +66,24 @@ func (realFS) List(dir string) ([]BackupInfo, error) {
 			backup.CreatedAt = meta.CreatedAt
 			backup.Entries = meta.Entries
 			backup.SHA256 = meta.SHA256
+			backup.Dimensions = meta.Dimensions
+			backup.Entities = meta.Entities
+			backup.Databases = meta.Databases
 		}
 		if sha, err := readSidecarSHA(archivePath + ".sha256"); err == nil {
 			backup.SHA256 = sha
 		}
 		backup.Managed = metaErr == nil && managedMeta(meta, id, backup.SHA256)
+		// 归一空切片：前端按数组消费，null 会让 .length 直接炸。
+		if backup.Dimensions == nil {
+			backup.Dimensions = []string{}
+		}
+		if backup.Entities == nil {
+			backup.Entities = []ResolvedEntity{}
+		}
+		if backup.Databases == nil {
+			backup.Databases = []DatabaseMeta{}
+		}
 		backups = append(backups, backup)
 	}
 	sortBackups(backups)

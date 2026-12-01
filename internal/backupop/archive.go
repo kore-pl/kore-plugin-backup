@@ -38,19 +38,59 @@ func (realFS) Create(spec CreateSpec) (CreateData, error) {
 	archivePath := filepath.Join(spec.Dir, id+ext)
 
 	var stages []JobStage
-	var staged *stagedFile
-	if spec.DB != nil {
+	staged := make([]stagedFile, 0, len(spec.DBs))
+	dbMeta := make(map[string]DatabaseMeta, len(spec.DBs))
+	if len(spec.DBs) > 0 {
 		stagingRoot := filepath.Join(spec.Dir, dbStagingPrefix+id)
 		defer func() { _ = os.RemoveAll(stagingRoot) }()
 		if err := os.MkdirAll(stagingRoot, 0o700); err != nil {
 			return CreateData{}, newOpError(ErrInternal, "创建导出临时目录失败: "+err.Error())
 		}
-		file, stage, err := dumpDatabase(spec.DBConfig, *spec.DB, stagingRoot, spec.Progress)
-		if err != nil {
-			return CreateData{}, err
+		for _, db := range spec.DBs {
+			engine, perr := NormalizeEngine(db.Engine)
+			if perr != nil {
+				return CreateData{}, newOpError(ErrInvalid, perr.Message)
+			}
+			cfg := spec.DBConfig
+			engineCfg := EngineConfig{
+				Engine: engine, Host: cfg.Host, Port: cfg.Port, User: cfg.User,
+				Password: cfg.Password, DumpBin: cfg.DumpBin, ClientBin: engineClientBin(cfg.DumpBin),
+			}
+			if engine == EnginePostgres {
+				engineCfg = spec.PGConfig
+				engineCfg.Engine = EnginePostgres
+				if strings.TrimSpace(engineCfg.DumpBin) == "" {
+					engineCfg.DumpBin = "pg_dump"
+				}
+				if strings.TrimSpace(engineCfg.ClientBin) == "" {
+					engineCfg.ClientBin = "psql"
+				}
+			}
+			// 导出前先采集可比对统计（表数 / 关键表精确行数）；统计失败不阻断备份，
+			// 但必须如实写进元数据——恢复侧据此判断「有没有依据回读比对」。
+			stats, statsErr := QueryDatabaseStats(engineCfg, db.Database)
+			file, stage, err := dumpDatabase(engineCfg, db, stagingRoot, spec.Progress)
+			if err != nil {
+				return CreateData{}, err
+			}
+			dbMeta[db.Database] = DatabaseMeta{
+				Database: db.Database, Engine: engine, ArchivePath: file.rel,
+				SizeBytes: file.size, Tables: stats.Tables, KeyTables: stats.KeyTables,
+			}
+			if dbMeta[db.Database].KeyTables == nil {
+				dbMeta[db.Database] = DatabaseMeta{
+					Database: db.Database, Engine: engine, ArchivePath: file.rel,
+					SizeBytes: file.size, Tables: stats.Tables, KeyTables: []TableRows{},
+				}
+			}
+			if statsErr != nil {
+				item := dbMeta[db.Database]
+				item.StatsError = statsErr.Error()
+				dbMeta[db.Database] = item
+			}
+			staged = append(staged, file)
+			stages = append(stages, stage)
 		}
-		staged = &file
-		stages = append(stages, stage)
 	}
 
 	file, err := os.OpenFile(archivePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -102,8 +142,8 @@ func (realFS) Create(spec CreateSpec) (CreateData, error) {
 			return CreateData{}, err
 		}
 	}
-	if staged != nil {
-		if err := builder.addStaged(writer, staged.path, staged.rel, staged.size); err != nil {
+	for _, item := range staged {
+		if err := builder.addStaged(writer, item.path, item.rel, item.size); err != nil {
 			return CreateData{}, err
 		}
 	}
@@ -148,6 +188,9 @@ func (realFS) Create(spec CreateSpec) (CreateData, error) {
 		SizeBytes:   info.Size(),
 		SHA256:      sum,
 		Compression: spec.Compression,
+		Dimensions:  spec.Dimensions,
+		Entities:    spec.Entities,
+		Databases:   orderedDatabaseMeta(spec.DBs, dbMeta),
 	}
 	if err := writeSidecars(archivePath, meta); err != nil {
 		return CreateData{}, newOpError(ErrInternal, "写入 sidecar 失败: "+err.Error())

@@ -33,6 +33,8 @@ var privilegedCapabilities = map[string]struct{}{
 var readOnlyVerbs = map[string]struct{}{
 	"list": {}, "verify": {}, "stats": {}, "download": {}, "jobs": {},
 	"schedule.get": {}, "config.get": {}, "presets": {}, "sources.detect": {},
+	// 实体清单是只读聚合（读 site/db 插件的清单与库列表），不改任何状态。
+	"targets": {},
 }
 
 // writeVerbs 是写业务方法（含 config.set）：必须声明 system:admin。

@@ -3,8 +3,8 @@ package backupop
 import (
 	"archive/tar"
 	"compress/gzip"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,65 +17,80 @@ import (
 	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
 
-// restoreParams 是 backup.restore 的显式入参形状。
-type restoreParams struct {
-	ID        string   `json:"id"`
-	TargetDir string   `json:"target_dir"`
-	Paths     []string `json:"paths"`
-}
-
-// callRestore 处理 backup.restore：校验 id、target_dir 白名单与 paths 过滤项，
-// 再交给执行面「临时目录完整解包 → rename」的全有或全无恢复。
-func callRestore(raw json.RawMessage, opts Options, exec Executor) (json.RawMessage, *pluginapi.Error) {
-	var p restoreParams
-	if perr := decodeParams(raw, &p); perr != nil {
-		return nil, perr
-	}
-	id, perr := ValidateID(p.ID)
-	if perr != nil {
-		return nil, perr
-	}
-	target, perr := ResolveTargetDir(p.TargetDir, opts.AllowRoots)
-	if perr != nil {
-		return nil, perr
-	}
-	filters := make([]string, 0, len(p.Paths))
-	for _, rawFilter := range p.Paths {
-		filter, perr := NormalizeRestoreFilter(rawFilter)
-		if perr != nil {
-			return nil, perr
-		}
-		filters = append(filters, filter)
-	}
-	started := time.Now()
-	data, err := exec.Restore(RestoreSpec{Dir: opts.Dir, ID: id, TargetDir: target, Paths: filters})
-	if err != nil {
-		return nil, classify(err)
-	}
-	data.DurationMS = elapsedMS(started)
-	if data.Failed == nil {
-		data.Failed = []string{}
-	}
-	return encode(data)
-}
-
-// Restore 全有或全无地恢复：先解到目标同文件系统的临时目录，确认全部条目可解后
-// rename 到 target_dir；任何条目失败都删除临时目录，目标目录不留半包。
+// Restore 是全维度恢复的执行面入口：文件 → 数据库 → 站点，按序执行并逐段回读。
+//
+// 顺序不是随意的：先文件（站点目录就位）再还库（配置与数据都到位）最后站点
+// （重建配置并验证 HTTP 可用），任何一段失败都保留已完成段的真实结果（不掩盖）。
 func (realFS) Restore(spec RestoreSpec) (RestoreData, error) {
+	data := RestoreData{Failed: []string{}, Steps: []RestoreStep{}}
+	if len(spec.Paths) > 0 || (spec.Plan != nil && len(spec.Databases) == 0 && len(spec.Sites) == 0) ||
+		(spec.Plan != nil && spec.TargetDir != "") {
+		files, err := restoreFiles(spec, &data)
+		if err != nil {
+			return data, err
+		}
+		data.RestoredEntries = files.restored
+		data.Failed = files.failed
+		data.TargetDir = spec.TargetDir
+	}
+	if len(spec.Databases) > 0 {
+		restoreDatabases(spec, &data)
+	}
+	if len(spec.Sites) > 0 {
+		restoreSites(spec, &data)
+	}
+	if data.Hint == "" {
+		data.Hint = restoreOutcomeHint(data)
+	}
+	return data, nil
+}
+
+// restoreOutcomeHint 汇总失败项的下一步（全部成功时为空）。
+func restoreOutcomeHint(data RestoreData) string {
+	var problems []string
+	for _, db := range data.Databases {
+		if !db.OK {
+			problems = append(problems, "库 "+db.Database)
+		}
+	}
+	for _, site := range data.Sites {
+		if !site.OK {
+			problems = append(problems, "站点 "+site.Domain)
+		}
+	}
+	if len(problems) == 0 {
+		return ""
+	}
+	hint := "以下对象未完整恢复：" + strings.Join(problems, "、") + "。"
+	if data.Snapshot != nil && data.Snapshot.ID != "" && !data.RolledBack {
+		hint += " 库可用恢复前快照回滚：backup.restore id=" + data.Snapshot.ID + "。"
+	}
+	return hint + " 详情见每项的 error/detail 字段。"
+}
+
+// fileRestoreOutcome 是文件段的结果。
+type fileRestoreOutcome struct {
+	restored int
+	failed   []string
+}
+
+// restoreFiles 执行文件维度恢复（解包 → 原子 rename），并把阶段写进 data.Steps。
+func restoreFiles(spec RestoreSpec, data *RestoreData) (fileRestoreOutcome, error) {
+	started := time.Now()
 	archivePath, compression, err := resolveArchive(spec.Dir, spec.ID)
 	if err != nil {
-		return RestoreData{}, err
+		return fileRestoreOutcome{}, err
 	}
 	if err := checkRestoreTarget(spec.TargetDir); err != nil {
-		return RestoreData{}, err
+		return fileRestoreOutcome{}, err
 	}
 	parent := filepath.Dir(spec.TargetDir)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return RestoreData{}, newOpError(ErrInternal, "创建目标父目录失败: "+err.Error())
+		return fileRestoreOutcome{}, newOpError(ErrInternal, "创建目标父目录失败: "+err.Error())
 	}
 	staging, err := os.MkdirTemp(parent, ".kore-restore-*")
 	if err != nil {
-		return RestoreData{}, newOpError(ErrInternal, "创建恢复临时目录失败: "+err.Error())
+		return fileRestoreOutcome{}, newOpError(ErrInternal, "创建恢复临时目录失败: "+err.Error())
 	}
 	committed := false
 	defer func() {
@@ -86,45 +101,45 @@ func (realFS) Restore(spec RestoreSpec) (RestoreData, error) {
 
 	file, err := os.Open(archivePath)
 	if err != nil {
-		return RestoreData{}, newOpError(ErrInternal, "打开备份包失败: "+err.Error())
+		return fileRestoreOutcome{}, newOpError(ErrInternal, "打开备份包失败: "+err.Error())
 	}
 	defer func() { _ = file.Close() }()
 	var reader io.Reader = file
 	if compression == "gzip" {
 		gz, err := gzip.NewReader(file)
 		if err != nil {
-			return RestoreData{}, newOpError(ErrInvalid, "备份包不是合法 gzip")
+			return fileRestoreOutcome{}, newOpError(ErrInvalid, "备份包不是合法 gzip")
 		}
 		defer func() { _ = gz.Close() }()
 		reader = gz
 	}
 	restored, failed, err := extractArchive(tar.NewReader(reader), staging, spec.Paths)
 	if err != nil {
-		return RestoreData{}, err
+		return fileRestoreOutcome{}, err
 	}
 	if restored == 0 {
 		if len(spec.Paths) > 0 {
-			return RestoreData{}, newOpError(ErrNotFound, "指定路径在备份中均不存在")
+			return fileRestoreOutcome{}, newOpError(ErrNotFound, "指定路径在备份中均不存在")
 		}
-		return RestoreData{}, newOpError(ErrInvalid, "备份包为空，无可恢复条目")
+		return fileRestoreOutcome{}, newOpError(ErrInvalid, "备份包为空，无可恢复条目")
 	}
 
 	// 目标若已存在，只允许空目录；移除后 rename 保证原子替换。
 	if targetExists(spec.TargetDir) {
 		if err := os.Remove(spec.TargetDir); err != nil {
-			return RestoreData{}, newOpError(ErrConflict, "目标目录非空或不可移除")
+			return fileRestoreOutcome{}, newOpError(ErrConflict, "目标目录非空或不可移除")
 		}
 	}
 	if err := os.Rename(staging, spec.TargetDir); err != nil {
-		return RestoreData{}, newOpError(ErrInternal, "提交恢复目录失败: "+err.Error())
+		return fileRestoreOutcome{}, newOpError(ErrInternal, "提交恢复目录失败: "+err.Error())
 	}
 	committed = true
-	return RestoreData{
-		ID:              spec.ID,
-		RestoredEntries: restored,
-		TargetDir:       spec.TargetDir,
-		Failed:          failed,
-	}, nil
+	data.Steps = append(data.Steps, RestoreStep{
+		Name: restoreStageFiles, Label: "文件恢复", OK: true,
+		DurationMS: elapsedMS(started),
+		Detail:     fmt.Sprintf("解出 %d 个条目到 %s", restored, spec.TargetDir),
+	})
+	return fileRestoreOutcome{restored: restored, failed: failed}, nil
 }
 
 // checkRestoreTarget 校验目标：不存在，或存在且为空目录；其余状态返回 E_CONFLICT。

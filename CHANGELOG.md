@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0 (2026-12-01)
+
+消除 shape-audit-2 的 P0「备份了不能还原」（假闭环）：`backup.restore` 补上**还库**与**站点恢复**，备份对象升级为**站点 / 数据库实体**。
+
+- feat: **恢复还库（P0-1）**：`backup.restore` 新增 `database` 维度——`plan_only` 先识别备份内的库（`db/*.sql` / `db/*.pg.sql`），两级确认（短语 `RESTORE <id>` + 目标库已存在时 `acknowledge_overwrite=true`），恢复前自动把当前库导出成快照（可回滚），恢复后回读表数 + 关键表精确行数（`COUNT(*)`）与备份元数据比对；失败给可读原因与下一步。MySQL 走 `mysql` 导入、PostgreSQL 走 `psql`（SQL 经 stdin，密码只走 `MYSQL_PWD`/`PGPASSWORD`，绝不进 argv）。
+- feat: **实体维度（P0-2）**：新增只读方法 **`backup.targets`**（`system:read`）——聚合「站点」实体（读 site 插件 `kore-site-manifest.json` + vhost 的 root 指令）与「数据库」实体（读 db-mysql/db-postgres 插件配置再跑只读 SELECT 列库），每项带 available/reason；`backup.create` 接受 `targets:[{kind,id}]`，站点展开成路径、数据库展开成库名，元数据记录实体类型与标识。`backup.list` 回显 `dimensions/entities/databases`。
+- feat: **站点恢复（P0-3）**：`backup.restore` 新增 `site` 维度——解出站点目录后经内核受控通道（`POST /api/v1/plugins/site/root-action`）请求 site 侧重建/校验配置，回读站点状态与 HTTP 可用性；通道不可用时如实标 `config_synced=false` 并给下一步，不写 nginx 配置、不扩权。
+- feat: **PostgreSQL 维度**：`db.database` 支持 `engine:"postgres"`，配置新增 `pg_*` 字段；导出的库在归档内用 `db/<name>.pg.sql` 后缀，恢复侧据此判定引擎（与既有 `db/<name>.sql` 向后兼容）。
+- feat: 备份元数据新增 `dimensions/entities/databases`（逐库表数 + 关键表行数），恢复侧据此回读比对；老包（无 meta）如实标「未记录」，不把「没比对」说成「通过」。
+- 前端：`web/backups.js` 备份列表显示实体类型与库清单、新建备份按实体勾选、恢复改为「识别 → 两级确认 → 回读结果」三步向导（G-28 双端截图）。
+- test: `restore_db_test.go` / `entities_test.go` / `restore_site_test.go`（真替身覆盖导入参数/回读比对/失败回滚/两级确认/实体聚合）；`tests/e2e/restore_real_db_e2e_test.go` 真库往返（docker mysql:8 + postgres:16，`KORE_BACKUP_REAL_DB=1` 门控）。
+- build: `info.json` / `manifest.json` 0.7.0，`methods` 与 `method_capabilities` 增 `backup.targets`。
+
 ## 0.6.0 (2026-11-27)
 
 补齐 BT「备份还原」一手确证的真差距：**上传本地备份导入**，恢复仍走既有 `backup.restore` 两级确认，不做「上传即恢复」（方案见 `docs/DESIGN-UPLOAD-RESTORE.md`）。

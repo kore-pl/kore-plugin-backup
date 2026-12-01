@@ -93,6 +93,17 @@ type SourcesDetectResult struct {
 	Hint string `json:"hint,omitempty"`
 	// Note 是数据目录的一般性提醒（探测到数据库数据目录时出现）。
 	Note string `json:"note,omitempty"`
+	// Entities 是「站点 / 数据库」实体清单（P0-2：用户心智是备份某个站点/某个库）。
+	// 与 Sources（路径维度）并存：Sources 是路径事实，Entities 是业务对象。
+	Entities []BackupEntity `json:"entities"`
+	// EntitySources 如实说明两个实体来源的读取状态。
+	EntitySources EntitySources `json:"entity_sources"`
+}
+
+// EntitySources 是实体来源概览（site / database 各一条）。
+type EntitySources struct {
+	Site     EntitySource `json:"site"`
+	Database EntitySource `json:"database"`
 }
 
 // detectCandidate 是探测用的内部形状：容器点名 + 是否枚举子目录。
@@ -120,7 +131,11 @@ func callSourcesDetect(raw json.RawMessage, opts Options, exec Executor) (json.R
 		return nil, perr
 	}
 	// 空 params 与 {"refresh":true} 都接受：探测量级是"几十次 stat"，不需要缓存层。
-	result := DetectSources(opts.AllowRoots, time.Now())
+	now := time.Now()
+	result := DetectSources(opts.AllowRoots, now)
+	entities := DetectEntities(opts, now)
+	result.Entities = entities.Entities
+	result.EntitySources = EntitySources{Site: entities.SiteSource, Database: entities.DatabaseSource}
 	return encode(result)
 }
 

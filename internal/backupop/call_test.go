@@ -117,6 +117,12 @@ func (f faultExecutor) Upload(UploadSpec) (UploadData, error) {
 	return UploadData{}, NewFaultError(f.kind, "upload 执行面故障")
 }
 
+// Plan 实现 RestorePlanner：识别阶段也按注入故障返回，保证错误类别不被
+// 「读归档失败」掩盖。
+func (f faultExecutor) Plan(string, string) (RestorePlan, error) {
+	return RestorePlan{}, NewFaultError(f.kind, "restore 识别阶段故障")
+}
+
 func (f faultExecutor) Verify(string, string) (VerifyData, error) {
 	return VerifyData{}, NewFaultError(f.kind, "verify 执行面故障")
 }

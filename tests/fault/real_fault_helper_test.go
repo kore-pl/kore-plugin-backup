@@ -48,7 +48,7 @@ func requireRealFault(t *testing.T) {
 		return
 	}
 	reason := fmt.Sprintf(
-		"环境门控未开启：只有 %s=1 才运行真实故障用例；当前 %s=%q（默认 go test 不碰真实子进程/内核 ENOSPC/cgroup OOM）",
+		"环境门控未开启：只有 %s=1 才运行真实故障用例；当前 %s=%q（默认 go test 不碰真实子进程与超时预算/内核 ENOSPC/cgroup OOM）",
 		realFaultGate, realFaultGate, os.Getenv(realFaultGate))
 	fmt.Printf("[SKIP] %s: %s\n", t.Name(), reason)
 	t.Skip(reason)

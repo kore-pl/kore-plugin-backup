@@ -2,7 +2,7 @@
 
 // 真实故障套件（task-132）的公共夹具：环境门控、skip 原文打印、真实方法调用与残留断言。
 //
-// 三类真实注入——真实子进程 SIGKILL、真实内核 ENOSPC、真实 cgroup OOM——都由
+// 三类真实注入——真实子进程 SIGKILL、真实内核 ENOSPC、真实 cgroup 内存软限——都由
 // KORE_REAL_FAULT=1 门控：未开启时 `go test ./tests/fault/...` 只跑进程内合成用例，
 // 真实用例打印 skip 原因（含可复现命令）后跳过。skip 不是通过；真实注入由
 // `KORE_REAL_FAULT=1 go test -count=1 ./tests/fault/...` 单独验收。
@@ -48,7 +48,7 @@ func requireRealFault(t *testing.T) {
 		return
 	}
 	reason := fmt.Sprintf(
-		"环境门控未开启：只有 %s=1 才运行真实故障用例；当前 %s=%q（默认 go test 不碰真实子进程与超时预算/内核 ENOSPC/cgroup OOM）",
+		"环境门控未开启：只有 %s=1 才运行真实故障用例；当前 %s=%q（默认 go test 不碰真实子进程与超时预算/内核 ENOSPC/cgroup 内存软限）",
 		realFaultGate, realFaultGate, os.Getenv(realFaultGate))
 	fmt.Printf("[SKIP] %s: %s\n", t.Name(), reason)
 	t.Skip(reason)

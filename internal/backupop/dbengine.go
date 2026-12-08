@@ -60,7 +60,7 @@ func NormalizeEngine(raw string) (string, *pluginapi.Error) {
 	case EnginePostgres:
 		return EnginePostgres, nil
 	default:
-		return "", invalid("db_engine 仅支持 mysql 或 postgres，收到: " + raw)
+		return "", invalid("db_engine 仅支持 mysql 或 postgres，请改为其中之一后重试，收到: " + raw)
 	}
 }
 
@@ -75,26 +75,26 @@ func ValidateEngineConfig(cfg EngineConfig) *pluginapi.Error {
 		return invalid("需要先配置数据库主机（" + hostKeyFor(engine) + "）")
 	}
 	if len(host) > 255 || strings.ContainsAny(host, " \t\r\n\x00") {
-		return invalid("数据库主机非法：不能含空白或控制字符")
+		return invalid("数据库主机非法：不能含空白或控制字符，请检查主机地址后重试")
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
-		return invalid("数据库端口必须在 1–65535 之间")
+		return invalid("数据库端口必须在 1–65535 之间，请改成有效端口后重试")
 	}
 	user := strings.TrimSpace(cfg.User)
 	if user == "" {
 		return invalid("需要先配置数据库用户（" + userKeyFor(engine) + "）")
 	}
 	if len(user) > 64 || strings.ContainsAny(user, " \t\r\n\x00") || strings.HasPrefix(user, "-") {
-		return invalid("数据库用户非法：不能含空白、控制字符或以 - 开头")
+		return invalid("数据库用户非法：不能含空白、控制字符或以 - 开头，请检查用户名后重试")
 	}
 	if strings.ContainsRune(cfg.Password, 0) || len(cfg.Password) > 1024 {
-		return invalid("数据库密码非法")
+		return invalid("数据库密码非法，请检查密码后重试")
 	}
 	if strings.TrimSpace(cfg.DumpBin) == "" || strings.ContainsAny(cfg.DumpBin, "\x00\r\n") {
-		return invalid("数据库导出客户端路径非法：不能为空或含控制字符")
+		return invalid("数据库导出客户端路径非法：不能为空或含控制字符，请在插件配置里改正后重试")
 	}
 	if strings.TrimSpace(cfg.ClientBin) == "" || strings.ContainsAny(cfg.ClientBin, "\x00\r\n") {
-		return invalid("数据库客户端路径非法：不能为空或含控制字符")
+		return invalid("数据库客户端路径非法：不能为空或含控制字符，请在插件配置里改正后重试")
 	}
 	return nil
 }
@@ -529,20 +529,20 @@ func countRows(cfg EngineConfig, engine, database, table string) (int64, error) 
 func validateTableName(raw string) (string, *pluginapi.Error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return "", invalid("表名不能为空")
+		return "", invalid("表名不能为空，请填写表名后重试")
 	}
 	if len(name) > 64 {
-		return "", invalid("表名超过 64 字符上限")
+		return "", invalid("表名超过 64 字符上限，请缩短表名后重试")
 	}
 	for i, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '$':
 		case r == '-':
 			if i == 0 {
-				return "", invalid("表名不能以 - 开头")
+				return "", invalid("表名不能以 - 开头，请换一个表名后重试")
 			}
 		default:
-			return "", invalid("表名只允许字母、数字、下划线、美元符号与连字符")
+			return "", invalid("表名只允许字母、数字、下划线、美元符号与连字符，请改正后重试")
 		}
 	}
 	return name, nil

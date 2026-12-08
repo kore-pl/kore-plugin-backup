@@ -361,7 +361,7 @@ func loadEngineConnection(stateDir, engine string) (*EngineConfig, *pluginapi.Er
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, invalid("读取 " + pluginID + " 配置失败（权限或磁盘问题）：" + err.Error())
+		return nil, invalid("请检查插件配置后重试，读取 " + pluginID + " 配置失败（权限或磁盘问题）：" + err.Error())
 	}
 	cfg := EngineConfig{Engine: engine}
 	if engine == EnginePostgres {
@@ -419,7 +419,7 @@ func resolveEntityTargets(raw []EntityRef, opts Options) (entityBackupPlan, *plu
 		return plan, nil
 	}
 	if len(raw) > maxEntities {
-		return plan, invalid("一次最多勾选 200 个实体")
+		return plan, invalid("一次最多勾选 200 个实体，请减少勾选数量后重试")
 	}
 	available := DetectEntities(opts, time.Now())
 	index := make(map[string]BackupEntity, len(available.Entities))
@@ -431,14 +431,14 @@ func resolveEntityTargets(raw []EntityRef, opts Options) (entityBackupPlan, *plu
 		kind := strings.ToLower(strings.TrimSpace(ref.Kind))
 		id := strings.TrimSpace(ref.ID)
 		if kind != EntityKindSite && kind != EntityKindDatabase {
-			return plan, invalid("targets.kind 只支持 site 与 database，收到: " + ref.Kind)
+			return plan, invalid("targets.kind 只支持 site 与 database，请改为其中之一后重试，收到: " + ref.Kind)
 		}
 		if id == "" {
-			return plan, invalid("targets.id 不能为空")
+			return plan, invalid("targets.id 不能为空，请填写实体 id 后重试")
 		}
 		key := kind + "\x00" + id
 		if seen[key] {
-			return plan, invalid("targets 重复声明: " + kind + "/" + id)
+			return plan, invalid("targets 重复声明，请去掉重复项后重试: " + kind + "/" + id)
 		}
 		seen[key] = true
 		entity, ok := index[key]

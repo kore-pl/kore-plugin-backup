@@ -200,7 +200,7 @@ func findRetentionPreset(id string) *retentionPresetDef {
 func expandBackupPreset(id string, allowed []string) (presetExpansion, *pluginapi.Error) {
 	preset := findBackupPreset(id)
 	if preset == nil {
-		return presetExpansion{}, invalid("未知备份预设: " + id + "；可用: " + presetIDs())
+		return presetExpansion{}, invalid("未知备份预设，请从可用预设中重新选择: " + id + "；可用: " + presetIDs())
 	}
 	expansion := presetExpansion{
 		Name:             id,
@@ -215,7 +215,7 @@ func expandBackupPreset(id string, allowed []string) (presetExpansion, *pluginap
 	if preset.pathsFn != nil {
 		expansion.Paths = preset.pathsFn(allowed)
 		if len(expansion.Paths) == 0 {
-			return presetExpansion{}, invalid("预设「" + preset.Label + "」在本机没有找到可备份的目录（已检查 " +
+			return presetExpansion{}, invalid("请检查备份目录后重试：预设「" + preset.Label + "」在本机没有找到可备份的目录（已检查 " +
 				strings.Join(preset.autoHint(), "、") + "）；如果站点在别的目录，请在「备份设置 → 允许的根路径」里加上它，或显式传 paths")
 		}
 	}

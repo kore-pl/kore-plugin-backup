@@ -49,10 +49,10 @@ func NormalizeDimensions(raw []string) ([]string, *pluginapi.Error) {
 		switch dimension {
 		case DimensionSite, DimensionDB:
 		default:
-			return nil, invalid("dimensions 只支持 site 与 db，收到: " + dimension)
+			return nil, invalid("dimensions 只支持 site 与 db，请改为 site 或 db 后重试，收到: " + dimension)
 		}
 		if seen[dimension] {
-			return nil, invalid("dimensions 重复声明: " + dimension)
+			return nil, invalid("dimensions 重复声明，请去掉重复项后重试: " + dimension)
 		}
 		seen[dimension] = true
 	}
@@ -97,7 +97,7 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 			return nil, perr
 		}
 		if expansion.RequiresDatabase && (p.DB == nil || strings.TrimSpace(p.DB.Database) == "") {
-			return nil, invalid("预设「" + presetLabel(presetID) + "」需要指定要备份的数据库：db.database")
+			return nil, invalid("请为预设补上数据库后重试：预设「" + presetLabel(presetID) + "」需要指定 db.database")
 		}
 		applyPreset(&p, expansion)
 	}
@@ -121,13 +121,13 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 		}
 	}
 	if len(entityPlan.Databases) > 0 && !hasDimension(dimensions, DimensionDB) {
-		return nil, invalid("targets 里勾选了数据库实体，但 dimensions 没有 db；怎么办：加上 db 维度并给 db.engine")
+		return nil, invalid("targets 里勾选了数据库实体，但 dimensions 没有 db；请加上 db 维度并填写 db.engine 后重试")
 	}
 	paths := make([]string, 0, len(p.Paths)+len(entityPlan.Paths))
 	if hasDimension(dimensions, DimensionSite) {
 		merged := append(append([]string{}, p.Paths...), entityPlan.Paths...)
 		if len(merged) == 0 {
-			return nil, invalid("site 维度的 paths 不能为空（也可以在 targets 里勾选站点实体）")
+			return nil, invalid("site 维度的 paths 不能为空，请填写 paths 或在 targets 里勾选站点实体后重试")
 		}
 		for _, rawPath := range merged {
 			abs, perr := ResolveBackupPath(rawPath, opts.AllowRoots)
@@ -137,7 +137,7 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 			paths = append(paths, abs)
 		}
 	} else if len(p.Paths) > 0 {
-		return nil, invalid("dimensions 不含 site 时不能传 paths")
+		return nil, invalid("dimensions 不含 site 时不能传 paths，请删掉 paths 或加上 site 维度后重试")
 	}
 	if perr := ValidateExclude(p.Exclude); perr != nil {
 		return nil, perr
@@ -189,7 +189,7 @@ func callCreate(raw json.RawMessage, opts Options, exec Executor) (json.RawMessa
 			}
 		}
 	} else if p.DB != nil {
-		return nil, invalid("dimensions 不含 db 时不能传 db")
+		return nil, invalid("dimensions 不含 db 时不能传 db，请删掉 db 或加上 db 维度后重试")
 	}
 
 	tracker := newJobTracker(stateStoreFor(exec), opts.Dir, name, dimensions)

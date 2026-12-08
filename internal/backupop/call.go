@@ -154,13 +154,13 @@ func decodeParams(raw json.RawMessage, target any) *pluginapi.Error {
 		raw = json.RawMessage(`{}`)
 	}
 	if string(raw) == "null" {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if raw[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if err := json.Unmarshal(raw, target); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查参数格式后重试: " + err.Error())
 	}
 	return nil
 }

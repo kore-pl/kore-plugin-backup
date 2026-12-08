@@ -67,7 +67,7 @@ func callDownload(raw json.RawMessage, opts Options, exec Executor) (json.RawMes
 		return nil, perr
 	}
 	if p.Offset < 0 {
-		return nil, invalid("offset 不能为负数")
+		return nil, invalid("offset 不能为负数，请从 0 开始填写")
 	}
 	spec := DownloadSpec{Dir: opts.Dir, ID: id}
 	if p.Inline {
@@ -76,7 +76,7 @@ func callDownload(raw json.RawMessage, opts Options, exec Executor) (json.RawMes
 			limit = DefaultDownloadChunk
 		}
 		if limit < 0 || limit > MaxDownloadChunk {
-			return nil, invalid("limit 必须在 1–4194304 字节之间（不传按 4 MiB）")
+			return nil, invalid("limit 必须在 1–4194304 字节之间（不传按 4 MiB），请按此范围填写")
 		}
 		spec.Offset = p.Offset
 		spec.Limit = limit

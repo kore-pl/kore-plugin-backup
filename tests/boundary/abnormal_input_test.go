@@ -92,9 +92,9 @@ func TestAbnormalInputMalformedParams(t *testing.T) {
 		code    string
 		message string
 	}{
-		{"非 JSON 载荷", "backup.create", "not-json", pluginapi.E_INVALID, "params 必须是 JSON 对象"},
-		{"JSON null", "backup.create", "null", pluginapi.E_INVALID, "params 必须是 JSON 对象"},
-		{"JSON 数组", "backup.create", "[]", pluginapi.E_INVALID, "params 必须是 JSON 对象"},
+		{"非 JSON 载荷", "backup.create", "not-json", pluginapi.E_INVALID, "params 必须是 JSON 对象，请改为对象后重试"},
+		{"JSON null", "backup.create", "null", pluginapi.E_INVALID, "params 必须是 JSON 对象，请改为对象后重试"},
+		{"JSON 数组", "backup.create", "[]", pluginapi.E_INVALID, "params 必须是 JSON 对象，请改为对象后重试"},
 		{"name 穿越", "backup.create", createParams(map[string]any{"name": "../evil"}), pluginapi.E_INVALID, "备份 name"},
 		{"compression 非法", "backup.create", createParams(map[string]any{"compression": "bzip2"}), pluginapi.E_INVALID, "compression 仅支持"},
 		{"exclude glob 非法", "backup.create", createParams(map[string]any{"exclude": []string{"["}}), pluginapi.E_INVALID, "exclude glob 非法"},
@@ -102,7 +102,7 @@ func TestAbnormalInputMalformedParams(t *testing.T) {
 		{"retention keep=0", "backup.retention", `{"keep":0}`, pluginapi.E_INVALID, "keep 必须在"},
 		{"retention keep=101", "backup.retention", `{"keep":101}`, pluginapi.E_INVALID, "keep 必须在"},
 		{"restore id 穿越", "backup.restore", `{"id":"../etc","target_dir":"` + target + `"}`, pluginapi.E_INVALID, "备份 id"},
-		{"target_dir 相对路径", "backup.restore", `{"id":"snap","target_dir":"relative"}`, pluginapi.E_INVALID, "target_dir 必须是绝对路径"},
+		{"target_dir 相对路径", "backup.restore", `{"id":"snap","target_dir":"relative"}`, pluginapi.E_INVALID, "target_dir 必须是绝对路径，请填写完整路径后重试"},
 		{"target_dir 关键目录", "backup.restore", `{"id":"snap","target_dir":"/proc/evil"}`, pluginapi.E_INVALID, "系统关键目录"},
 		{"jobs limit 越界", "backup.jobs", `{"limit":51}`, pluginapi.E_INVALID, "limit 必须在"},
 		{"未知方法", "backup.nope", `{}`, pluginapi.E_NOTFOUND, "未知方法"},

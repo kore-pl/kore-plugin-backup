@@ -89,14 +89,14 @@ func handleConfigSet(params json.RawMessage, cfg *config) (json.RawMessage, *plu
 		return nil, perr
 	}
 	if len(p.Values) == 0 || string(p.Values) == "null" {
-		return nil, invalid("values 必须是 JSON 对象")
+		return nil, invalid("values 必须是 JSON 对象，请改为对象后重试")
 	}
 	if p.Values[0] != '{' {
-		return nil, invalid("values 必须是 JSON 对象")
+		return nil, invalid("values 必须是 JSON 对象，请改为对象后重试")
 	}
 	merged := cfg.values
 	if err := strictDecode(p.Values, &merged); err != nil {
-		return nil, invalid("配置值非法: " + err.Error())
+		return nil, invalid("配置值非法，请检查配置项后重试: " + err.Error())
 	}
 	// config.get 掩码后的占位值表示"不修改密码"，不能把 *** 存成新密码。
 	if merged.DBPassword == plugincfg.SensitivePlaceholder {
@@ -104,7 +104,7 @@ func handleConfigSet(params json.RawMessage, cfg *config) (json.RawMessage, *plu
 	}
 	normalized, err := validateBackupValues(merged)
 	if err != nil {
-		return nil, invalid("备份设置非法: " + err.Error())
+		return nil, invalid("备份设置非法，请检查配置项后重试: " + err.Error())
 	}
 	if cfg.store == nil || cfg.store.Path() == "" {
 		return nil, internalErr("KORE_STATE_DIR 未设置，无法保存插件配置")
@@ -158,13 +158,13 @@ func decodeParams(raw json.RawMessage, target any) *pluginapi.Error {
 		raw = json.RawMessage(`{}`)
 	}
 	if string(raw) == "null" {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if raw[0] != '{' {
-		return invalid("params 必须是 JSON 对象")
+		return invalid("params 必须是 JSON 对象，请改为对象后重试")
 	}
 	if err := json.Unmarshal(raw, target); err != nil {
-		return invalid("params 解析失败: " + err.Error())
+		return invalid("params 解析失败，请检查参数格式后重试: " + err.Error())
 	}
 	return nil
 }

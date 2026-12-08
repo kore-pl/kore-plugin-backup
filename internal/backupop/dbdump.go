@@ -62,20 +62,20 @@ func archiveRelFor(engine, database string) string {
 func validateDatabaseName(raw string) (string, *pluginapi.Error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return "", invalid("db 维度的 database 不能为空")
+		return "", invalid("db 维度的 database 不能为空，请填写库名后重试")
 	}
 	if len(name) > 64 {
-		return "", invalid("database 超过 64 字符上限")
+		return "", invalid("database 超过 64 字符上限，请缩短库名后重试")
 	}
 	for i, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '$':
 		case r == '-':
 			if i == 0 {
-				return "", invalid("database 不能以 - 开头")
+				return "", invalid("database 不能以 - 开头，请换一个库名后重试")
 			}
 		default:
-			return "", invalid("database 只允许字母、数字、下划线、美元符号与连字符")
+			return "", invalid("database 只允许字母、数字、下划线、美元符号与连字符，请改正后重试")
 		}
 	}
 	return name, nil

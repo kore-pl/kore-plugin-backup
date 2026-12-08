@@ -309,36 +309,36 @@ func extractEntry(reader *tar.Reader, staging, dest string, header *tar.Header, 
 func validateRestoreHeader(header *tar.Header) (string, *pluginapi.Error) {
 	raw := header.Name
 	if raw == "" {
-		return "", invalid("归档条目路径为空")
+		return "", invalid("归档条目路径为空，请检查备份包后重试")
 	}
 	if len(raw) > MaxEntryNameLen {
-		return "", invalid("归档条目路径超过 4096 字节上限")
+		return "", invalid("归档条目路径超过 4096 字节上限，请重新打包后重试")
 	}
 	if strings.ContainsRune(raw, 0) || strings.Contains(raw, "\\") {
-		return "", invalid("归档条目路径含非法字符")
+		return "", invalid("归档条目路径含非法字符，请检查备份包后重试")
 	}
 	if path.IsAbs(raw) {
-		return "", invalid("归档条目使用绝对路径，整包拒绝")
+		return "", invalid("归档条目使用绝对路径，整包拒绝，请重新打包为相对路径后重试")
 	}
 	for _, segment := range strings.Split(raw, "/") {
 		if segment == ".." {
-			return "", invalid("归档条目含 .. 段，整包拒绝")
+			return "", invalid("归档条目含 .. 段，整包拒绝，请重新打包后重试")
 		}
 	}
 	clean := path.Clean(raw)
 	if clean == "." || clean == "" || strings.HasPrefix(clean, "../") {
-		return "", invalid("归档条目路径非法")
+		return "", invalid("归档条目路径非法，请检查备份包后重试")
 	}
 	switch header.Typeflag {
 	case tar.TypeDir, tar.TypeReg, tar.TypeRegA, tar.TypeSymlink:
 	case tar.TypeChar, tar.TypeBlock:
-		return "", invalid("归档包含字符/块设备条目，整包拒绝")
+		return "", invalid("归档包含字符/块设备条目，整包拒绝，请只包含普通文件后重试")
 	default:
-		return "", invalid("归档包含不支持的条目类型，整包拒绝")
+		return "", invalid("归档包含不支持的条目类型，整包拒绝，请重新打包后重试")
 	}
 	if header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA {
 		if header.Size < 0 || header.Size > MaxEntryBytes {
-			return "", invalid("归档条目大小超过 2 GiB 上限")
+			return "", invalid("归档条目大小超过 2 GiB 上限，请拆分文件后重试")
 		}
 	}
 	if header.Typeflag == tar.TypeSymlink {
@@ -352,17 +352,17 @@ func validateRestoreHeader(header *tar.Header) (string, *pluginapi.Error) {
 // validateSymlinkTarget 拒绝绝对目标与逃出恢复根的相对目标。
 func validateSymlinkTarget(entryName, target string) *pluginapi.Error {
 	if target == "" || len(target) > MaxEntryNameLen {
-		return invalid("符号链接目标为空或超长")
+		return invalid("符号链接目标为空或超长，请检查备份包后重试")
 	}
 	if strings.ContainsRune(target, 0) {
-		return invalid("符号链接目标含 NUL 字节")
+		return invalid("符号链接目标含 NUL 字节，请重新打包后重试")
 	}
 	if path.IsAbs(target) {
-		return invalid("符号链接目标为绝对路径，整包拒绝")
+		return invalid("符号链接目标为绝对路径，整包拒绝，请改为相对路径后重试")
 	}
 	resolved := path.Clean(path.Join(path.Dir(entryName), target))
 	if resolved == ".." || strings.HasPrefix(resolved, "../") {
-		return invalid("符号链接目标越出恢复目录，整包拒绝")
+		return invalid("符号链接目标越出恢复目录，整包拒绝，请修正链接目标后重试")
 	}
 	return nil
 }

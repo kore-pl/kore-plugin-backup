@@ -35,7 +35,7 @@ func callRetention(raw json.RawMessage, opts Options, exec Executor) (json.RawMe
 	}
 	preset := findRetentionPreset(strings.TrimSpace(p.Preset))
 	if strings.TrimSpace(p.Preset) != "" && preset == nil {
-		return nil, invalid("未知保留策略预设: " + p.Preset + "；可用: daily7 / weekly4 / monthly12")
+		return nil, invalid("未知保留策略预设，请从可用预设中重新选择: " + p.Preset + "；可用: daily7 / weekly4 / monthly12")
 	}
 	if preset != nil && p.Keep == 0 {
 		p.Keep = preset.Keep

@@ -268,10 +268,10 @@ func normalizeRestoreDimensions(p restoreParams, plan RestorePlan) ([]string, *p
 		switch dim {
 		case RestoreDimFiles, RestoreDimDatabase, RestoreDimSite:
 		default:
-			return nil, invalid("dimensions 只支持 files / database / site，收到: " + raw)
+			return nil, invalid("dimensions 只支持 files / database / site，请改为其中之一后重试，收到: " + raw)
 		}
 		if seen[dim] {
-			return nil, invalid("dimensions 重复声明: " + dim)
+			return nil, invalid("dimensions 重复声明，请去掉重复项后重试: " + dim)
 		}
 		seen[dim] = true
 		out = append(out, dim)
@@ -404,7 +404,7 @@ func resolveRestoreDatabases(opts Options, plan RestorePlan, raw []restoreDBPara
 		return out, nil
 	}
 	if len(raw) > restoreMaxDatabases {
-		return nil, invalid("一次最多还 32 个库")
+		return nil, invalid("一次最多还 32 个库，请减少数量后重试")
 	}
 	seen := map[string]bool{}
 	out := make([]RestoreDatabase, 0, len(raw))
@@ -451,7 +451,7 @@ func resolveRestoreSites(plan RestorePlan, domains []string) ([]RestoreSite, *pl
 		return out, nil
 	}
 	if len(domains) > restoreMaxSites {
-		return nil, invalid("一次最多恢复 64 个站点")
+		return nil, invalid("一次最多恢复 64 个站点，请减少数量后重试")
 	}
 	byDomain := make(map[string]RestoreSite, len(plan.Sites))
 	for _, site := range plan.Sites {
@@ -462,10 +462,10 @@ func resolveRestoreSites(plan RestorePlan, domains []string) ([]RestoreSite, *pl
 	for _, raw := range domains {
 		domain := strings.ToLower(strings.TrimSpace(raw))
 		if domain == "" {
-			return nil, invalid("sites 不能包含空域名")
+			return nil, invalid("sites 不能包含空域名，请填写域名后重试")
 		}
 		if seen[domain] {
-			return nil, invalid("sites 重复声明: " + domain)
+			return nil, invalid("sites 重复声明，请去掉重复项后重试: " + domain)
 		}
 		seen[domain] = true
 		site, ok := byDomain[domain]

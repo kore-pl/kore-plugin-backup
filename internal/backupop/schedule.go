@@ -128,7 +128,7 @@ func callScheduleSet(raw json.RawMessage, opts Options, exec Executor) (json.Raw
 	}
 	expr, err := parseCron(schedule)
 	if err != nil {
-		return nil, invalid("schedule 不是合法的 5 段表达式: " + err.Error())
+		return nil, invalid("schedule 不是合法的 5 段表达式，请按分 时 日 月 周 的格式填写后重试: " + err.Error())
 	}
 	timeout := p.TimeoutS
 	if timeout == 0 {
@@ -148,7 +148,7 @@ func callScheduleSet(raw json.RawMessage, opts Options, exec Executor) (json.Raw
 	now := time.Now()
 	next := expr.next(now)
 	if next.IsZero() {
-		return nil, invalid("schedule 在可预见范围内没有下次执行时间")
+		return nil, invalid("schedule 在可预见范围内没有下次执行时间，请调整表达式后重试")
 	}
 	nextAt := next.UTC().Format(time.RFC3339)
 	task := RecommendedTask{
@@ -202,7 +202,7 @@ func buildScheduledCreateParams(name string, dimensions []string, p scheduleSetP
 	}
 	if hasDimension(dimensions, DimensionSite) {
 		if len(p.Paths) == 0 {
-			return params, invalid("site 维度的 paths 不能为空")
+			return params, invalid("site 维度的 paths 不能为空，请填写 paths 后重试")
 		}
 		resolved := make([]string, 0, len(p.Paths))
 		for _, rawPath := range p.Paths {

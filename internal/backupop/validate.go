@@ -109,7 +109,7 @@ func ResolveBackupPath(raw string, roots []string) (string, *pluginapi.Error) {
 		return "", invalid("拒绝备份系统关键目录（/proc、/sys、/dev、/run），请换一个目录后重试")
 	}
 	if !underAnyRoot(clean, roots) {
-		return "", invalid("备份路径不在允许的根目录白名单内：默认 /var/www、/etc/kore、/home，请到备份设置里加入该目录后重试")
+		return "", invalid("备份路径不在允许的根目录白名单内：默认 /var/www、/etc/kore，以及安装目录下的 sites（<install>/sites，KORE_INSTALL_DIR 注入时）；安装目录的 config、data 等子目录不在默认范围，请到备份设置里加入该目录后重试")
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(clean))
 	if err != nil {
@@ -154,7 +154,7 @@ func ResolveTargetDir(raw string, roots []string) (string, *pluginapi.Error) {
 		return "", invalid("拒绝恢复到系统关键目录（/proc、/sys、/dev、/run），请换一个恢复目录后重试")
 	}
 	if !underAnyRoot(clean, roots) {
-		return "", invalid("target_dir 不在允许的根目录白名单内：默认 /var/www、/etc/kore、/home，请到备份设置里加入该目录后重试")
+		return "", invalid("target_dir 不在允许的根目录白名单内：默认 /var/www、/etc/kore，以及安装目录下的 sites（<install>/sites，KORE_INSTALL_DIR 注入时）；安装目录的 config、data 等子目录不在默认范围，请到备份设置里加入该目录后重试")
 	}
 	cur, tail := clean, ""
 	for {

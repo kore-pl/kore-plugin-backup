@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 (2026-12-12)
+
+ADR-0079 R4（方案 A，分阶段 accepted）：站点根改到安装内 `<install>/sites/<domain>` 后，backup 不再静默漏备站点（ADR-0076 F5）。
+
+- feat: 默认白名单在运行时注入 `KORE_INSTALL_DIR` 时追加 `<install>/sites`；未注入时保持 `["/var/www","/etc/kore"]`。只加 sites 子目录——整个 `<install>`（含 `config/` 口令哈希、`data/state.db` 与插件 token）仍在白名单外，避免备份外泄凭据。
+- fix: `allow_roots` 表单 Help/Placeholder 与 `ResolveBackupPath` / `ResolveTargetDir` 错误文案同步写出「安装内 sites 也在默认允许范围」，并去掉从未属于默认白名单的 `/home`。
+- test: `config_install_sites_test.go` 覆盖注入/未注入白名单形状、尾斜杠归一、安装内站点 targets→create 正例、安装根 / `config` / `data` / `sites-evil` / `state.db` 反例、表单默认值与文案同步。
+- build: `info.json` / `manifest.json` 0.7.1；`dist/backup-0.7.1.tar.gz` 位级可复现重打。
+
 ## 0.7.0 (2026-12-01)
 
 消除 shape-audit-2 的 P0「备份了不能还原」（假闭环）：`backup.restore` 补上**还库**与**站点恢复**，备份对象升级为**站点 / 数据库实体**。

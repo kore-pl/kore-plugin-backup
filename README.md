@@ -149,7 +149,7 @@
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `dir` | `<KORE_STATE_DIR>/backups` | 备份包目录（绝对路径、Clean） |
-| `allow_roots` | `["/var/www","/etc/kore"]` | 备份/恢复路径白名单 |
+| `allow_roots` | `["/var/www","/etc/kore"]` | 备份/恢复路径白名单；注入 `KORE_INSTALL_DIR` 时运行时追加 `<install>/sites`（只加 sites，不含 `config`/`data`） |
 | `db_host` | `127.0.0.1` | db 维度 MySQL 主机 |
 | `db_port` | `3306` | db 维度 MySQL 端口 |
 | `db_user` | `root` | db 维度 MySQL 用户 |
@@ -162,7 +162,7 @@
 
 ## 安全边界
 
-- **路径白名单**：`paths` 与 `target_dir` 必须在 allow_roots 之下；支持逗号或系统路径分隔符
+- **路径白名单**：`paths` 与 `target_dir` 必须在 allow_roots 之下；支持逗号或系统路径分隔符。内核注入 `KORE_INSTALL_DIR` 时默认额外允许 `<install>/sites`（站点根落在安装内的场景），但整个 `<install>` 与 `config`/`data` 子目录仍被拒绝，防止 `state.db` / 凭据随站点备份外泄
 - **系统关键目录一律拒绝**：`/proc` `/sys` `/dev` `/run`，即使白名单误配
 - 祖先目录符号链接会被解析并二次校验；末尾条目符号链接按链接记录，不读目标内容
 - 备份目录缺省 `<KORE_STATE_DIR>/backups`；备份包与 sidecar 权限 0600
@@ -174,7 +174,7 @@
 gofmt -l . && go vet ./... && go test -timeout 200s ./...
 go test -tags e2e -timeout 200s ./tests/e2e -v   # 真实插件二进制 + UDS 端到端
 make build && make dist
-tar -tzf dist/backup-0.7.0.tar.gz | head -1      # info.json
+tar -tzf dist/backup-0.7.1.tar.gz | head -1      # info.json
 ```
 
 单元测试覆盖真实目录树打包恢复、`exclude`、确定性 sha256、路径穿越整包拒绝、白名单与
@@ -201,7 +201,7 @@ schedule 契约/非法 cron/next_run_at、download 分块往返与符号链接�
 - **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 - **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `production`。
 - **验证方式**：本地 `make check` 优先（GitHub CI 只手动触发，Gitea CI 按版本 tag 触发；发布前 `make dist` 连跑两次核对 sha 一致）。
-- **发布产物**：`make dist` → `dist/backup-0.7.0.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
+- **发布产物**：`make dist` → `dist/backup-0.7.1.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
 - **相关仓库**：[索引 kore-plugins](https://github.com/kore-pl/kore-plugins) · [协议文档](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-PROTOCOL.md) · [SDK 指南](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-SDK.md)
 
 <!-- oss:end -->

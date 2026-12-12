@@ -108,8 +108,22 @@ type config struct {
 	allowRoots   []string
 }
 
-// configDefaultAllowRoots 是配置契约的默认白名单（与 docs/PLUGIN-CONFIG.md §7.2 一致）。
+// configDefaultAllowRoots 是配置契约的基础默认白名单（与 docs/PLUGIN-CONFIG.md §7.2 一致）。
 var configDefaultAllowRoots = []string{"/var/www", "/etc/kore"}
+
+// defaultAllowRoots 返回本进程实际生效的默认白名单：基础两项恒定，
+// 运行时注入 KORE_INSTALL_DIR（内核 supervisor 传入安装根）时追加 <install>/sites。
+//
+// 只追加 sites 子目录——整个 <install> 还含 config/（口令哈希）与 data/（state.db / token），
+// 把它纳入白名单会让站点备份把凭据一并打包外泄（ADR-0079 §9 #3 / ADR-0076 F5）。
+// 未注入时原样返回基础两项，插件脱离内核单跑仍可用。
+func defaultAllowRoots() []string {
+	roots := append([]string(nil), configDefaultAllowRoots...)
+	if install := strings.TrimSpace(os.Getenv("KORE_INSTALL_DIR")); install != "" {
+		roots = append(roots, filepath.Join(install, "sites"))
+	}
+	return roots
+}
 
 // loadConfig 读取配置契约文件与环境变量，并按 file > env > default 解析。
 func loadConfig() (config, error) {
@@ -171,7 +185,7 @@ func resolveBackupValues(store *plugincfg.Store) (backupValues, string, error) {
 		return normalized, plugincfg.SourceFile, nil
 	}
 	dir := resolveBackupDir()
-	roots := append([]string(nil), configDefaultAllowRoots...)
+	roots := defaultAllowRoots()
 	dbValues := backupValues{
 		DBHost:      envOrDefault("KORE_BACKUP_DB_HOST", defaultDBHost),
 		DBPort:      defaultDBPort,
@@ -424,7 +438,7 @@ func parseAllowRoots(raw string) ([]string, error) {
 // backupSchema 是 config.get 返回的表单描述。
 func backupSchema(defaultDir string) plugincfg.Schema {
 	dirDefault, _ := json.Marshal(defaultDir)
-	rootsDefault, _ := json.Marshal(configDefaultAllowRoots)
+	rootsDefault, _ := json.Marshal(defaultAllowRoots())
 	return plugincfg.Schema{
 		Title: "备份设置",
 		Fields: []plugincfg.Field{
@@ -444,8 +458,8 @@ func backupSchema(defaultDir string) plugincfg.Schema {
 				Item:        plugincfg.TypeString,
 				Default:     rootsDefault,
 				Required:    true,
-				Help:        "备份源路径必须位于这些目录之下；每项一个绝对路径，例：/var/www、/etc/kore",
-				Placeholder: "/var/www",
+				Help:        "备份源路径必须位于这些目录之下；每项一个绝对路径，例：/var/www、/etc/kore。运行在 Kore 安装内时，安装目录下的 sites（<install>/sites，由 KORE_INSTALL_DIR 注入）也在默认允许范围；安装目录的 config、data 等子目录不在其中。",
+				Placeholder: "/var/www、<install>/sites",
 			},
 			{
 				Key:         "db_host",
